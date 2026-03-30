@@ -12,25 +12,47 @@ class Payment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
 
-    # monto del pago
+    # 💰 monto del pago
     amount = Column(Integer, nullable=False)
 
-    # estado: pending, completed, failed
+    # 📊 estado: pending, completed, failed
     status = Column(String, default="pending")
 
-    # idempotency key (para evitar pagos duplicados desde API)
+    # 🔒 idempotency key (evita duplicados)
     idempotency_key = Column(String, unique=True, index=True)
 
-    created_at = Column(DateTime, default=datetime.utcnow) 
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
-# eventos procesados (CLAVE para webhooks)
 class ProcessedEvent(Base):
+    """
+    Eventos ya procesados (idempotencia de webhooks)
+    """
     __tablename__ = "processed_events"
 
     id = Column(Integer, primary_key=True, index=True)
 
-    # id del evento enviado por Stripe (o simulación)
+    # ID único del evento (Stripe-style)
     event_id = Column(String, unique=True, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class FailedEvent(Base):
+    """
+    💀 Dead Letter Queue (eventos que fallaron después de retries)
+    """
+    __tablename__ = "failed_events"
+
+    id = Column(Integer, primary_key=True)
+
+    # payment relacionado
+    payment_id = Column(Integer)
+
+    # tipo de evento
+    event_type = Column(String)
+
+    # error ocurrido
+    error = Column(String)
 
     created_at = Column(DateTime, default=datetime.utcnow)
