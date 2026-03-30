@@ -1,5 +1,5 @@
 """
-Webhook con verificación de firma + idempotencia + lógica REAL (update payment)
+Webhook con verificación de firma + idempotencia + procesamiento async (Celery)
 """
 
 from fastapi import APIRouter, Request, HTTPException
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from .security import verify_signature
 from .database import SessionLocal
 from .models import ProcessedEvent, Payment
+from .tasks import process_payment_event  # 🔥 Celery task
 
 router = APIRouter()
 
@@ -44,7 +45,7 @@ async def receive_webhook(request: Request):
 
     event_id = data.get("id")
     event_type = data.get("event")
-    payment_id = data.get("payment_id")  # 🔥 CLAVE NUEVA
+    payment_id = data.get("payment_id")
 
     if not event_id:
         raise HTTPException(status_code=400, detail="Missing event id")
@@ -59,7 +60,7 @@ async def receive_webhook(request: Request):
 
     try:
         # =====================================
-        # 🔒 5. IDEMPOTENCIA (CRÍTICO)
+        # 🔒 5. IDEMPOTENCIA
         # =====================================
         existing_event = (
             db.query(ProcessedEvent)
@@ -75,10 +76,8 @@ async def receive_webhook(request: Request):
         db.add(new_event)
 
         # =====================================
-        # 💰 6. LÓGICA REAL (UPDATE PAYMENT)
+        # 💰 6. VALIDAR PAYMENT
         # =====================================
-
-        # 🔥 convertir "pay_1" → 1
         try:
             payment_numeric_id = int(payment_id.split("_")[1])
         except Exception:
@@ -89,25 +88,19 @@ async def receive_webhook(request: Request):
         if not payment:
             raise HTTPException(status_code=404, detail="Payment not found")
 
-        # 🔥 actualizar estado
-        if event_type == "payment.succeeded":
-            payment.status = "completed"
-
-        elif event_type == "payment.failed":
-            payment.status = "failed"
-
-        else:
-            # opcional: ignorar eventos desconocidos
-            return {"status": "ignored"}
+        # =====================================
+        # 🚀 7. ENVIAR A CELERY (ASYNC)
+        # =====================================
+        process_payment_event.delay(payment_numeric_id, event_type)
 
         # =====================================
-        # 💾 7. COMMIT
+        # 💾 8. COMMIT SOLO DEL EVENTO
         # =====================================
         db.commit()
 
     finally:
         db.close()
 
-    print("✅ Webhook procesado:", data)
+    print("✅ Webhook recibido y enviado a Celery:", data)
 
     return {"status": "processed"}
