@@ -1,18 +1,35 @@
 """
-Simulación de webhook (como Stripe)
-
-Aquí recibirías eventos externos
+Webhook con verificación de firma (nivel empresa)
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request, HTTPException
+from .security import verify_signature
 
 router = APIRouter()
 
 
 @router.post("/webhook")
-def receive_webhook(payload: dict):
+async def receive_webhook(request: Request):
     """
-    Recibe eventos externos (simulado)
+    Endpoint seguro de webhook
     """
-    print("Webhook recibido:", payload)
-    return {"status": "ok"}
+
+    # 🔥 1. Obtener payload RAW
+    payload = await request.body()
+
+    # 🔥 2. Obtener firma del header
+    signature = request.headers.get("X-Signature")
+
+    if not signature:
+        raise HTTPException(status_code=400, detail="Missing signature")
+
+    # 🔥 3. Verificar firma
+    if not verify_signature(payload, signature):
+        raise HTTPException(status_code=400, detail="Invalid signature")
+
+    # 🔥 4. Procesar evento
+    data = await request.json()
+
+    print("✅ Webhook válido:", data)
+
+    return {"status": "verified"}
