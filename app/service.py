@@ -1,34 +1,39 @@
 """
-Lógica de negocio de pagos
+Lógica de pagos
 """
 
-import random
 from sqlalchemy.orm import Session
 from .models import Payment
-from .idempotency import check_idempotency
 
 
 def process_payment(db: Session, amount: int, idempotency_key: str):
     """
-    Procesa un pago simulado
+    Crear pago con idempotencia
     """
 
-    # 🔥 1. Revisar idempotencia
-    existing = check_idempotency(db, idempotency_key)
-    if existing:
-        return existing
+    # =====================================
+    # 🔒 1. Idempotencia
+    # =====================================
+    existing_payment = (
+        db.query(Payment)
+        .filter_by(idempotency_key=idempotency_key)
+        .first()
+    )
 
-    # 🔥 2. Simular resultado del pago
-    status = random.choice(["success", "failed"])
+    if existing_payment:
+        return existing_payment
 
-    payment = Payment(
+    # =====================================
+    # 💰 2. Crear nuevo pago (SIEMPRE pending)
+    # =====================================
+    new_payment = Payment(
         amount=amount,
-        status=status,
+        status="pending",  # 🔥 CLAVE: no debe ser failed
         idempotency_key=idempotency_key
     )
 
-    db.add(payment)
+    db.add(new_payment)
     db.commit()
-    db.refresh(payment)
+    db.refresh(new_payment)
 
-    return payment
+    return new_payment

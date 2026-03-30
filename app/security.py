@@ -1,36 +1,64 @@
 """
-Firma de webhooks con HMAC (como Stripe)
-
-Esto asegura que el request viene de una fuente confiable
+Firma de webhooks estilo Stripe (HMAC + timestamp)
 """
 
 import hmac
 import hashlib
+import time
 
-# 🔥 secreto compartido (en producción va en ENV)
 WEBHOOK_SECRET = "super_secret_key"
+
+# ⏱ tolerancia de tiempo (5 min)
+TOLERANCE = 300
 
 
 def generate_signature(payload: bytes) -> str:
     """
-    Genera firma HMAC SHA256 del payload
+    Genera firma con timestamp (formato tipo Stripe)
     """
+
+    timestamp = str(int(time.time()))
+
+    signed_payload = f"{timestamp}.{payload.decode()}".encode()
 
     signature = hmac.new(
-        key=WEBHOOK_SECRET.encode(),
-        msg=payload,
-        digestmod=hashlib.sha256
+        WEBHOOK_SECRET.encode(),
+        signed_payload,
+        hashlib.sha256
     ).hexdigest()
 
-    return signature
+    return f"t={timestamp},v1={signature}"
 
 
-def verify_signature(payload: bytes, received_signature: str) -> bool:
+def verify_signature(payload: bytes, header_signature: str) -> bool:
     """
-    Verifica que la firma sea válida
+    Verifica firma + protege contra replay attacks
     """
 
-    expected_signature = generate_signature(payload)
+    try:
+        parts = dict(item.split("=") for item in header_signature.split(","))
 
-    # 🔥 compare_digest evita timing attacks
-    return hmac.compare_digest(expected_signature, received_signature)
+        timestamp = parts.get("t")
+        received_signature = parts.get("v1")
+
+        if not timestamp or not received_signature:
+            return False
+
+        # ⏱ validar ventana de tiempo
+        current_time = int(time.time())
+        if abs(current_time - int(timestamp)) > TOLERANCE:
+            return False
+
+        # 🔐 reconstruir firma
+        signed_payload = f"{timestamp}.{payload.decode()}".encode()
+
+        expected_signature = hmac.new(
+            WEBHOOK_SECRET.encode(),
+            signed_payload,
+            hashlib.sha256
+        ).hexdigest()
+
+        return hmac.compare_digest(expected_signature, received_signature)
+
+    except Exception:
+        return False
